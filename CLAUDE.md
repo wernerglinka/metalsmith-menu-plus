@@ -1,8 +1,28 @@
 # metalsmith-menu-plus - Development Context
 
+This file gives Claude operational context for working in this plugin. Plugin
+behavior is documented in [README.md](README.md) and the architecture
+rationale in [docs/THEORY.md](docs/THEORY.md) — don't duplicate them here.
+
 ## Project Overview
 
-This is a Metalsmith plugin generated using the enhanced standards from `metalsmith-plugin-mcp-server`. It follows modern JavaScript patterns with dual ESM/CommonJS support and comprehensive testing.
+Builds a hierarchical navigation tree from the HTML files in a Metalsmith
+build and writes it to `metalsmith.metadata()[metadataKey]`. It also writes
+`urlPath`, `navigation.path` and `navigation.breadcrumbs` onto every HTML
+file. It supports permalink-style and file-style URLs, ordering through
+frontmatter or the `navIndex` option, exclusion patterns, and a `rootPath`
+that limits the menu to one section. `src/processors/` holds the tree
+builder and the breadcrumb generator; `src/utils/` holds all URL computation
+and the exclusion rules.
+
+The plugin is synchronous and takes `(files, metalsmith)` without a `done`
+callback. It only considers `.html` files, so it must run after Markdown
+conversion.
+
+ESM-only Metalsmith plugin, published directly from `src/` (no build step),
+targeting Node.js 22+. CommonJS consumers on Node 22.12 or newer can still
+load it; the plugin arrives as the `default` property. It has no runtime
+dependencies.
 
 ## MCP Server Integration (CRITICAL)
 
@@ -35,601 +55,102 @@ update-deps .                           # Dependency update
 5. **Never set `npm.publish` to `true`** in `.release-it.json` — releases
    here are deliberately manual
 
-## Pre-Commit and Release Workflow
+## Plugin Development Rules
 
-### CRITICAL: Always Run Pre-Commit Validation
+### Use Metalsmith's native methods
 
-**Before ANY commit or release, ALWAYS run these commands in order:**
+Prefer the methods Metalsmith provides on the instance over external
+packages:
+
+```javascript
+// ❌                                    // ✅
+require('debug')('metalsmith-menu-plus') metalsmith.debug('metalsmith-menu-plus')
+require('minimatch')(file, pattern)      metalsmith.match(pattern, file)
+process.env.NODE_ENV                     metalsmith.env('NODE_ENV')
+path.join(dir, file)                     metalsmith.path(file)
+```
+
+### Never mock Metalsmith in tests
+
+Use a real `Metalsmith` instance against a fixture directory. Mocking
+`metalsmith()`, `metalsmith.match`, `metalsmith.debug`, `metalsmith.env`,
+`metalsmith.path`, or plugin invocation has repeatedly hidden integration
+bugs that only surfaced in production. The tests here run
+`Metalsmith(fixture(...)).use(plugin).process()` and read the result from
+`ms.metadata()`.
+
+### Metalsmith goes in devDependencies, never peerDependencies
+
+The plugin code never imports Metalsmith — it receives the instance as a
+parameter. As of December 2026 `package.json` still lists metalsmith under
+`peerDependencies` as well; that is a known gap to close with the user's
+approval, not a pattern to copy.
+
+### URL computation lives in one place
+
+Every URL the plugin produces comes from `src/utils/paths.js`. A section's
+path is `/blog/` with permalinks and `/blog/index.html` without. Any code
+that compares a configured path with a navigation item's path has to allow
+for both forms; `rootPath` matching broke on exactly this.
+
+## Pre-commit workflow
 
 ```bash
-npm run lint          # Fix linting issues
-npm run format        # Format code consistently
-npm test              # Ensure all tests pass
+npm run lint       # Biome: lint + format with autofix
+npm run format     # Format only
+npm test           # node:test runner against src/
 ```
 
-**If any of these commands fail, you MUST fix the issues before proceeding with commits or releases.**
+If any step fails, fix the underlying issue and re-run. Don't skip hooks.
 
-### Common Development Commands
+## Release commands
 
 ```bash
-# Build the plugin (required before testing)
-npm run build
-
-# Run tests for both ESM and CommonJS
-npm test
-
-# Run tests with coverage
-npm run test:coverage
-
-# Run linting and auto-fix issues
-npm run lint
-
-# Format code
-npm run format
-
-# Check formatting without making changes
-npm run format:check
+npm run release:patch   # Bug fix (1.2.3 → 1.2.4)
+npm run release:minor   # New feature (1.2.3 → 1.3.0)
+npm run release:major   # Breaking change (1.2.3 → 2.0.0)
 ```
 
-### Release Commands
+Releases use `./scripts/release.sh` (GitHub token via `gh auth token`); npm
+publishing is intentionally manual.
 
-Only after successful pre-commit validation:
+## Before releasing: re-read the user-facing docs
 
-```bash
-npm run release:patch  # For bug fixes (0.0.X)
-npm run release:minor  # For new features (0.X.0)
-npm run release:major  # For breaking changes (X.0.0)
-```
+Before any `npm run release:*`, read [README.md](README.md) and
+[docs/THEORY.md](docs/THEORY.md) end-to-end and fix drift from `src/` — the
+options table, the shape of a navigation item, and the examples. If a release
+has no user-visible surface, say so rather than inventing drift.
 
-## Development Architecture
-
-### Complementary CI/CD Architecture
-
-This plugin includes professional GitHub workflows for automated quality assurance:
-
-**GitHub Workflows** (`.github/workflows/`):
-
-- **`test.yml`**: Automated CI/CD pipeline
-  - Runs on every push and pull request
-  - Tests across Node.js versions
-  - Automatic coverage calculation and README badge updates
-  - Build verification
-
-- **`claude-code.yml`**: AI-assisted code review
-  - Automatic code review on pull requests
-  - Integration with Claude Code for intelligent feedback
-  - Requires `ANTHROPIC_API_KEY` secret in repository settings
-
-**Release Scripts** (`scripts/`):
-
-- **`release.sh`**: Manual release control with secure GitHub CLI authentication
-- **`release-notes.sh`**: Custom release notes generation filtering maintenance commits
-
-**Benefits**:
-
-- ✅ **Automated Quality Gates**: Every PR/push runs tests and updates coverage
-- ✅ **Human Release Control**: Developers control release timing, not automation
-- ✅ **Professional Standards**: Coverage tracking, AI code review, secure authentication
-
-### Dual Module Support
-
-This plugin supports both ESM and CommonJS:
-
-- **Source**: Write in ESM in `src/index.js`
-- **Build**: Creates both `lib/index.js` (ESM) and `lib/index.cjs` (CommonJS)
-- **Testing**: Tests run against built files for both formats
-
-### File Organization
+## File organization
 
 ```
-metalsmith-menu-plus/
+/
 ├── src/
-│   └── index.js              # Main plugin source
+│   ├── index.js              # Entry — validate options, build, write metadata
+│   ├── processors/           # navigation (tree, sorting), breadcrumbs
+│   └── utils/                # paths (all URL computation), exclusions
 ├── test/
-│   ├── index.js              # ESM tests
-│   ├── cjs.test.cjs          # CommonJS tests
-│   └── fixtures/             # Test data
-├── lib/                      # Built files (auto-generated)
-└── CLAUDE.md                 # This file
+│   ├── index.js              # node:test against src/, real Metalsmith
+│   └── fixtures/
+├── docs/
+│   └── THEORY.md
+└── .github/
+    ├── workflows/            # test.yml, test-matrix.yml, claude-code.yml
+    └── dependabot.yml
 ```
 
-### Plugin Features
+The test file is `test/index.js`, not `test/index.test.js`, and the `test`
+script names it directly. A stale `.c8rc.json` from the c8 era is still in the
+repository root and is read by nothing.
 
-This plugin uses standard synchronous processing patterns.
+## Tooling
 
-## Testing Strategy
+- **Biome** for lint + format (single tool, single config: `biome.json`)
+- **node:test** + `node:assert` for testing; native coverage
+- **Node >= 22** required
 
-### Test Structure
+## When validation flags something
 
-- **ESM Tests**: `test/index.test.js` - Tests the built ESM version
-- **CommonJS Tests**: `test/index.test.cjs` - Tests the built CommonJS version
-- **Fixtures**: `test/fixtures/` - Sample files for testing transformations
-
-### Running Tests
-
-```bash
-# Build first (required!)
-npm run build
-
-# Run all tests
-npm test
-
-# Run specific test format
-npm run test:esm
-npm run test:cjs
-
-# Coverage reporting
-npm run test:coverage
-```
-
-### Important: Build Before Testing
-
-**Always run `npm run build` before running tests** - the tests execute against the built files in `lib/`, not the source files in `src/`.
-
-## Code Quality Standards
-
-### ESLint Configuration
-
-- Uses ESLint 9.x flat configuration (`eslint.config.js`)
-- Automatically fixes common issues with `npm run lint`
-- Modern JavaScript patterns enforced
-
-### Formatting
-
-- Prettier configuration for consistent code style
-- Auto-format with `npm run format`
-- Check formatting with `npm run format:check`
-
-### Documentation
-
-- JSDoc comments for all public functions
-- README with comprehensive usage examples
-- Type definitions in `types/` directory
-
-### Enhanced Quality Validation (v1.4.0)
-
-This plugin is validated against enhanced quality standards that catch common professional plugin issues. The MCP server validation includes:
-
-#### 1. Marketing Language Detection (`marketing-language`)
-
-**What it catches**: Buzzwords and marketing language in documentation
-
-- ❌ Avoid: "intelligent", "smart", "seamless", "revolutionary", "cutting-edge"
-- ✅ Use: Technical descriptions of actual functionality
-
-**Examples:**
-
-```javascript
-// ❌ Marketing language
-'This intelligent plugin seamlessly transforms content';
-
-// ✅ Technical description
-'Transforms markdown content to HTML with configurable options';
-```
-
-#### 2. Module System Consistency (`module-consistency`)
-
-**What it catches**: Dangerous CJS/ESM mixing in README examples that causes runtime errors
-
-- ❌ Avoid: Mixed `require()` and `import` in the same example
-- ✅ Use: Consistent module syntax that matches package.json type
-
-**Examples:**
-
-```javascript
-// ❌ Mixed module systems (causes runtime errors)
-const Metalsmith = require('metalsmith');
-import myPlugin from 'my-plugin';
-
-// ✅ Consistent ESM
-import Metalsmith from 'metalsmith';
-import myPlugin from 'my-plugin';
-
-// ✅ Consistent CJS
-const Metalsmith = require('metalsmith');
-const myPlugin = require('my-plugin');
-```
-
-#### 3. Hardcoded Values Detection (`hardcoded-values`)
-
-**What it catches**: Values that should be user-configurable options
-
-- ❌ Avoid: Hardcoded wordsPerMinute, viewport settings, timeouts
-- ✅ Use: Configurable options with sensible defaults
-
-**Examples:**
-
-```javascript
-// ❌ Hardcoded values
-const wordsPerMinute = 200;
-const viewport = { width: 1200, height: 800 };
-
-// ✅ Configurable with defaults
-function myPlugin(options = {}) {
-  const config = {
-    wordsPerMinute: 200,
-    viewport: { width: 1200, height: 800 },
-    ...options
-  };
-  // ...
-}
-```
-
-#### 4. Performance Pattern Analysis (`performance-patterns`)
-
-**What it catches**: Objects recreated inside functions and redundant utilities
-
-- ❌ Avoid: Objects redefined in functions, redundant utilities (get, pick, identity)
-- ✅ Use: Module-level constants, established libraries
-
-**Examples:**
-
-```javascript
-// ❌ Object recreation inside function (performance killer)
-function processFiles(files) {
-  const typeMap = {
-    // Recreated on every call!
-    '.md': 'markdown',
-    '.html': 'html'
-  };
-  // ...
-}
-
-// ✅ Module-level constant
-const TYPE_MAP = {
-  '.md': 'markdown',
-  '.html': 'html'
-};
-
-function processFiles(files) {
-  // Use TYPE_MAP constant
-}
-
-// ❌ Redundant utility functions
-const get = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
-const pick = (obj, keys) => keys.reduce((r, k) => ({ ...r, [k]: obj[k] }), {});
-
-// ✅ Use established libraries or native methods
-import { get, pick } from 'lodash';
-// or use native Object methods where appropriate
-```
-
-#### 5. Internationalization Readiness (`i18n-readiness`)
-
-**What it catches**: English-only text outputs that prevent global plugin adoption
-
-- ❌ Avoid: Hardcoded English strings in output
-- ✅ Use: Data objects that templates can customize
-
-**Examples:**
-
-```javascript
-// ❌ English-only output (limits global usage)
-function readingTime(content) {
-  const minutes = Math.ceil(content.length / 1000);
-  return `${minutes} minute read`; // Hardcoded English!
-}
-
-// ✅ Return data objects for template customization
-function readingTime(content) {
-  const minutes = Math.ceil(content.length / 1000);
-  return {
-    minutes,
-    seconds: ((content.length / 1000) * 60) % 60,
-    words: content.split(/\s+/).length
-  };
-}
-```
-
-### Running Quality Validation
-
-```bash
-# Run comprehensive validation including enhanced quality checks
-npx metalsmith-plugin-mcp-server validate . --functional
-
-# The validation automatically includes all enhanced quality rules:
-# - marketing-language
-# - module-consistency
-# - hardcoded-values
-# - performance-patterns
-# - i18n-readiness
-```
-
-These enhanced quality standards help create plugins that meet professional standards and avoid common pitfalls identified by Metalsmith maintainers.
-
-## Plugin Development Patterns
-
-### Basic Plugin Structure
-
-```javascript
-/**
- * Automatic hierarchical navigation generator for Metalsmith sites
- * @param {Object} options - Plugin configuration
- * @returns {Function} Metalsmith plugin function
- */
-function menuPlus(options = {}) {
-  return function (files, metalsmith, callback) {
-    // Plugin logic here
-    callback();
-  };
-}
-
-export default menuPlus;
-```
-
-### Quality-Compliant Plugin Structure
-
-Following the enhanced quality standards, here's a pattern that avoids common pitfalls:
-
-```javascript
-// ✅ Module-level constants (avoid performance-patterns violations)
-const DEFAULT_CONFIG = {
-  // ✅ Configurable values (avoid hardcoded-values violations)
-  wordsPerMinute: 200,
-  timeout: 5000,
-  batchSize: 10
-};
-
-const FILE_TYPE_MAP = {
-  '.md': 'markdown',
-  '.html': 'html',
-  '.txt': 'text'
-};
-
-/**
- * Processes files with configurable options
- * ✅ Technical description (avoid marketing-language violations)
- * @param {Object} options - Plugin configuration
- * @returns {Function} Metalsmith plugin function
- */
-function menuPlus(options = {}) {
-  // ✅ Merge user options with defaults
-  const config = { ...DEFAULT_CONFIG, ...options };
-
-  return function (files, metalsmith, callback) {
-    try {
-      // ✅ Use metalsmith native methods (prefer over external deps)
-      const debug = metalsmith.debug('metalsmith-menu-plus');
-
-      Object.keys(files).forEach((filename) => {
-        // ✅ Use module-level constants
-        const fileType = FILE_TYPE_MAP[path.extname(filename)];
-
-        if (fileType) {
-          // ✅ Return data objects for i18n-readiness
-          files[filename].metadata = {
-            type: fileType,
-            processedAt: Date.now(),
-            // Return structured data instead of formatted strings
-            stats: {
-              size: files[filename].contents.length,
-              estimatedReadTime: Math.ceil(files[filename].contents.length / config.wordsPerMinute)
-            }
-          };
-        }
-      });
-
-      callback();
-    } catch (error) {
-      callback(error);
-    }
-  };
-}
-
-export default menuPlus;
-```
-
-### Error Handling
-
-```javascript
-function menuPlus(options = {}) {
-  return function (files, metalsmith, callback) {
-    try {
-      // Plugin processing
-      callback();
-    } catch (error) {
-      callback(error);
-    }
-  };
-}
-```
-
-## Release Process
-
-### Automated Release Process
-
-The release process uses an improved release notes system that generates clean, version-specific GitHub releases:
-
-**Key Features:**
-
-- ✅ Clean, professional release notes
-- ✅ Only current version changes (no "Unreleased" sections)
-- ✅ Automatic commit filtering (excludes chore, ci, dev commits)
-- ✅ Proper GitHub markdown formatting with commit links
-
-**Release Commands:**
-
-```bash
-npm run release:patch  # Bug fixes (1.2.3 → 1.2.4)
-npm run release:minor  # New features (1.2.3 → 1.3.0)
-npm run release:major  # Breaking changes (1.2.3 → 2.0.0)
-```
-
-The release notes are automatically generated using `scripts/release-notes.sh` which:
-
-1. Gets commits since the previous tag
-2. Filters out merge commits and maintenance commits
-3. Formats with proper GitHub links
-4. Includes full changelog link
-
-### Prerequisites
-
-- GitHub CLI (`gh`) installed and authenticated
-- All tests passing
-- Code properly linted and formatted
-
-This automatically:
-
-- Updates version in package.json
-- Generates changelog
-- Creates git tag
-- Pushes to GitHub
-- Creates GitHub release with clean, professional notes
-
-## Quality Standards Best Practices
-
-### Avoiding Common Validation Issues
-
-When developing this plugin, follow these patterns to pass enhanced quality validation:
-
-#### Documentation Writing
-
-```markdown
-<!-- ❌ Marketing language -->
-
-This intelligent plugin seamlessly transforms your content with cutting-edge algorithms.
-
-<!-- ✅ Technical description -->
-
-Transforms markdown files to HTML with configurable syntax highlighting and custom template support.
-```
-
-#### README Examples
-
-```javascript
-// ❌ Mixed module systems (causes runtime errors when copy-pasted)
-const Metalsmith = require('metalsmith');
-import myPlugin from 'my-plugin';
-
-// ✅ Consistent module system
-import Metalsmith from 'metalsmith';
-import myPlugin from 'my-plugin';
-```
-
-#### Configuration Management
-
-```javascript
-// ❌ Hardcoded values
-function myPlugin() {
-  const wordsPerMinute = 200; // Should be configurable!
-  // ...
-}
-
-// ✅ Configurable with defaults
-function myPlugin(options = {}) {
-  const config = {
-    wordsPerMinute: 200,
-    ...options
-  };
-  // ...
-}
-```
-
-#### Performance Optimization
-
-```javascript
-// ❌ Object recreation (performance killer)
-function processFiles(files) {
-  const typeMap = { '.md': 'markdown' }; // Created every call!
-  // ...
-}
-
-// ✅ Module-level constants
-const TYPE_MAP = { '.md': 'markdown' };
-function processFiles(files) {
-  // Use TYPE_MAP
-}
-```
-
-#### Internationalization Support
-
-```javascript
-// ❌ English-only output
-function getReadingTime(wordCount) {
-  return `${Math.ceil(wordCount / 200)} minute read`;
-}
-
-// ✅ Return data for template customization
-function getReadingTime(wordCount) {
-  return {
-    minutes: Math.ceil(wordCount / 200),
-    words: wordCount,
-    estimatedSeconds: (wordCount / 200) * 60
-  };
-}
-```
-
-### Pre-Development Checklist
-
-Before writing code, ensure you understand:
-
-1. **What configurable options should be available?** (Avoid hardcoded values)
-2. **What data should the plugin return?** (Avoid English-only strings)
-3. **What objects can be defined at module level?** (Avoid recreation in functions)
-4. **How will users actually use this plugin?** (Ensure consistent module examples)
-5. **What does this plugin actually do?** (Use technical language, not marketing speak)
-
-## Common Development Tasks
-
-### Adding New Features
-
-1. Write feature in `src/index.js`
-2. Add comprehensive tests in `test/`
-3. Update JSDoc documentation
-4. Run pre-commit validation
-5. Test with real Metalsmith projects
-
-### Debugging
-
-```javascript
-// Add debug logging
-import { debuglog } from 'util';
-const debug = debuglog('metalsmith-menu-plus');
-
-function menuPlus(options = {}) {
-  return function (files, metalsmith, callback) {
-    debug('Processing %d files', Object.keys(files).length);
-    // ... plugin logic
-  };
-}
-```
-
-### Performance Optimization
-
-- Use `metalsmith.match()` for file filtering
-- Avoid unnecessary file system operations
-- Process files in batches for large sites
-- Cache expensive computations
-
-## Integration Testing
-
-Test your plugin with real Metalsmith projects:
-
-```javascript
-import Metalsmith from 'metalsmith';
-import menuPlus from 'metalsmith-menu-plus';
-
-const metalsmith = Metalsmith(__dirname)
-  .source('src')
-  .destination('dist')
-  .use(
-    menuPlus({
-      // your options
-    })
-  )
-  .build((err) => {
-    if (err) throw err;
-    console.log('Build complete!');
-  });
-```
-
-## Communication Style
-
-### When Working on This Plugin
-
-- **Be specific** - Include exact error messages and file paths
-- **Test thoroughly** - Both ESM and CommonJS formats
-- **Follow patterns** - Use existing utilities and conventions
-- **Document changes** - Update JSDoc and README as needed
-
-This plugin follows the enhanced standards from `metalsmith-plugin-mcp-server` and is designed for modern Metalsmith development workflows.
+`validate` returns `failed` (must-fix), `warnings`, and `recommendations`.
+Implement recommendations as written. Run `validate .` and copy the suggested
+fixes.

@@ -73,7 +73,7 @@ metalsmith(__dirname)
 | navIndex           | Object   | {}           | Custom ordering for navigation items, with paths as keys and numeric indices as values            |
 | sortBy             | Function | null         | Custom sorting function for navigation items at the same level with the same navIndex             |
 | navExcludePatterns | Array    | []           | Patterns (string, RegExp, or function) to exclude files from navigation                           |
-| rootPath           | String   | '/'          | The root path to start building the navigation from (e.g., '/blog/' to only show blog navigation) |
+| rootPath           | String   | '/'          | The root path to start building the navigation from (e.g., '/blog/' to only show blog navigation). Written as a directory path with or without permalinks. If no section matches, the navigation is an empty array |
 
 ### Navigation Titles
 
@@ -264,12 +264,13 @@ The plugin automatically excludes files with `draft: true` in their frontmatter.
 
 Use string patterns for exact file matches:
 
+Only `.html` files are considered for the navigation, so other files such as `robots.txt` never need excluding.
+
 ```javascript
 .use(navigationMenu({
   metadataKey: 'siteNav',
   navExcludePatterns: [
     '404.html',           // Matches only '404.html' at root
-    'robots.txt',         // Matches only 'robots.txt' at root
     'admin/settings.html' // Matches only this specific file
   ]
 }))
@@ -349,7 +350,7 @@ npm run coverage
 
 ## Debug
 
-This plugin uses the [debug](https://www.npmjs.com/package/debug) module for debugging. To enable debug logs, set the `DEBUG` environment variable:
+The plugin logs through Metalsmith's debug channel: how many HTML files went into the navigation, how many top-level items it produced, and a warning when `rootPath` matches no section. To enable debug logs, set the `DEBUG` environment variable:
 
 ```bash
 DEBUG=metalsmith-menu-plus node your-metalsmith-build.js
@@ -376,24 +377,30 @@ To use this plugin with the Metalsmith CLI, add it to your `metalsmith.json` fil
 }
 ```
 
-You can also use the plugin multiple times to create different navigation structures:
+To use the plugin more than once, for example for a site menu and a section menu, write `plugins` as an array so the same plugin name can appear twice:
 
 ```json
 {
-  "plugins": {
-    "metalsmith-menu-plus#main": {
-      "metadataKey": "siteNav",
-      "usePermalinks": true,
-      "rootPath": "/"
+  "plugins": [
+    {
+      "metalsmith-menu-plus": {
+        "metadataKey": "siteNav",
+        "usePermalinks": true,
+        "rootPath": "/"
+      }
     },
-    "metalsmith-menu-plus#blog": {
-      "metadataKey": "blogNav",
-      "usePermalinks": true,
-      "rootPath": "/blog/"
+    {
+      "metalsmith-menu-plus": {
+        "metadataKey": "blogNav",
+        "usePermalinks": true,
+        "rootPath": "/blog/"
+      }
     }
-  }
+  ]
 }
 ```
+
+The `sortBy` option and RegExp or function entries in `navExcludePatterns` cannot be expressed in JSON and need the JavaScript API.
 
 ## License
 

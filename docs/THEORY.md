@@ -47,9 +47,13 @@ src/
     └── exclusions.js         # File exclusion rules
 ```
 
-Everything is pure except the entry point, which is the only place that
-mutates `files[*]` and `metalsmith.metadata()`. The processors take input,
-return output. The utilities are stateless functions.
+The utilities are stateless functions, and `createNavigationStructure`,
+`findSectionByPath` and `findBreadcrumbs` return new values. Three places
+mutate: the entry point (`files[*]` and `metalsmith.metadata()`),
+`sortNavigation` (sorts the tree in place and fills in `navIndex` from
+options) and `generateBreadcrumbs` (writes `navigation.breadcrumbs` onto
+each file). All three work on objects created during the current run or on
+the files being built, never on the options.
 
 The plugin is **synchronous**. It does not accept a `done` callback;
 Metalsmith treats two-argument plugins as either sync or promise-returning.
@@ -122,9 +126,16 @@ The tree itself is built in two passes inside `createNavigationStructure`:
   is the only place that consults `options.navIndex`. Frontmatter wins over
   options. No magic numbers.
 
-- **Breadcrumbs always return an array.** `findBreadcrumbs` returns `[]`
-  rather than `null` for unmatched paths so templates can iterate safely
-  without null checks.
+- **Breadcrumbs always return an array.** `findBreadcrumbs` never returns
+  `null`, so templates can iterate without null checks. For a path that is
+  not in the navigation (an excluded page, for instance) the result is the
+  trail as far as it could be followed: the home item when the site has one,
+  plus any matching parent sections, and `[]` only when there is no home
+  item either.
+- **`rootPath` is matched in both URL styles.** A section's path is
+  `/blog/` with permalinks and `/blog/index.html` without, so the entry
+  point looks the configured root up in both forms. Until December 2026 only
+  the permalink form matched and a non-permalink site got an empty menu.
 
 - **Sibling pairing works at any depth.** When a directory has a sibling
   `.html` file of the same name (e.g. `blog/posts.html` next to `blog/posts/`),
