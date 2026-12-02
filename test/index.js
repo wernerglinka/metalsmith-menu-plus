@@ -112,6 +112,25 @@ describe('Metalsmith Menu Plugin', () => {
     assert.strictEqual(homePage, undefined, 'Home page should not be in blog-specific navigation');
   });
 
+  it('should generate section-specific navigation with rootPath when permalinks are off', async () => {
+    const ms = Metalsmith(fixture('basic')).use(
+      navigationPlugin({
+        usePermalinks: false,
+        metadataKey: 'blogNav',
+        rootPath: '/blog/'
+      })
+    );
+
+    await ms.process();
+    const navigation = ms.metadata().blogNav;
+
+    assert.strictEqual(navigation.length, 3, 'Blog nav should have 3 items (the blog posts)');
+    assert.ok(
+      navigation.every((item) => item.path.startsWith('/blog/') && item.path.endsWith('.html')),
+      'items keep their file-style paths'
+    );
+  });
+
   it('should return empty navigation when rootPath section does not exist', async () => {
     const ms = Metalsmith(fixture('basic')).use(
       navigationPlugin({

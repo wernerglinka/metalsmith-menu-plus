@@ -96,18 +96,28 @@ function navigationPlugin(options = {}) {
    * @param {import('metalsmith')} metalsmith - The Metalsmith instance
    */
   const plugin = (files, metalsmith) => {
+    const debug = metalsmith.debug('metalsmith-menu-plus');
     const htmlPaths = Object.keys(files).filter((path) => path.endsWith('.html'));
     const includedPaths = htmlPaths.filter((path) => !shouldExclude(path, files[path], opts));
+    debug('building navigation from %d of %d HTML files', includedPaths.length, htmlPaths.length);
 
     const fullNavigation = createNavigationStructure(includedPaths, files, opts);
     sortNavigation(fullNavigation, opts);
 
     let navigation = fullNavigation;
     if (opts.rootPath !== '/') {
+      // A section's path is '/blog/' with permalinks and '/blog/index.html'
+      // without, so both spellings of the configured root are tried.
       const normalizedRootPath = normalizePath(opts.rootPath);
-      const rootSection = findSectionByPath(normalizedRootPath, fullNavigation);
+      const rootSection =
+        findSectionByPath(normalizedRootPath, fullNavigation) ||
+        findSectionByPath(`${normalizedRootPath}/index.html`, fullNavigation);
+      if (!rootSection) {
+        debug.warn('rootPath "%s" matches no section; navigation is empty', opts.rootPath);
+      }
       navigation = rootSection ? rootSection.children || [] : [];
     }
+    debug('navigation "%s" has %d top-level items', opts.metadataKey, navigation.length);
 
     const metadata = metalsmith.metadata();
     metadata[opts.metadataKey] = navigation;
